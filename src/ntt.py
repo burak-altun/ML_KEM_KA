@@ -50,7 +50,7 @@ def nttinverse(arr: NDArray[np.int64], q: int = params.Q) -> NDArray[np.int64]:
     while length <= 128:
         start = 0
         while start < 256:
-            zeta = pow(c, bitrev7(i)) % q
+            zeta = pow(params.ZETA, bitrev7(i)) % q
             i -= 1
             j = start
             while j < start + length:
@@ -64,5 +64,6 @@ def nttinverse(arr: NDArray[np.int64], q: int = params.Q) -> NDArray[np.int64]:
 
     result = result * 3303 % q
     return result
+
 
 
