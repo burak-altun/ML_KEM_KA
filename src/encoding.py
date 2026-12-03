@@ -26,11 +26,11 @@ def _round_div(numerator: int, denominator: int) -> int:
     """Rundet nicht-negative Brüche auf die nächste ganze Zahl."""
     if denominator <= 0:
         raise ValueError("Nenner muss größer als 0 sein.")
-    # Addiert Nenner // 2 vor der Division, um kaufmännisches Runden bei ganzzahliger Division zu erzielen.
+    # Addiert Nenner // 2 vor der Division, um "Überlauf" zu vermeiden und korrekt zu runden. (Runterrunden)
     return (numerator + denominator // 2) // denominator
 
 
-def compress_value(x: int, d: int) -> int:
+def compress_value(x: int, d: int) -> int: # x: Zahl die komprimiert werden soll, d: Anzahl der Bits für die Kompression (Kompressionsstärke: d kleiner = weniger Kompression, d größer = mehr Kompression (1 bis 12))
     """Komprimiert einen Wert x aus Z_q auf den Bereich [0, 2^d - 1]."""
     _validate_d(d)
     x_mod = x % Q
@@ -66,7 +66,7 @@ def decompress_poly(coeffs: list[int], d: int) -> list[int]:
     return [_round_div(Q * (c % two_pow_d), two_pow_d) % Q for c in coeffs]
 
 
-def byte_encode(coeffs: list[int], d: int) -> bytes:
+def byte_encode(coeffs: list[int], d: int) -> bytes: # macht aus 256 Zahlen (mit je d Bits) einen kompakten bytes-String der Länge 32 * d.
     """Kodiert 256 Werte mit je d Bits (LSB-first) in ein Bytes-Objekt der Länge 32 * d."""
     _validate_poly(coeffs)
     _validate_d(d)
@@ -94,7 +94,7 @@ def byte_encode(coeffs: list[int], d: int) -> bytes:
     return bytes(out)
 
 
-def byte_decode(data: bytes, d: int) -> list[int]:
+def byte_decode(data: bytes, d: int) -> list[int]: # macht aus 32 * d Bytes wieder 256 Zahlen.
     """Dekodiert 32 * d Bytes (LSB-first) in 256 Koeffizienten."""
     _validate_d(d)
     expected_len = 32 * d
