@@ -178,9 +178,9 @@ class XOF:
         """
         if length <= 0:
             raise RuntimeError('length must be int bigger than 0, got %d' % length)
+        
         end = self._offset + length
         if end > len(self._buffer):
-            self._buffer = self._shake.digest(MAX(1008, ))
             blocks = (end + _BLOCK -1)
             self._buffer = self._shake.digest(blocks * _BLOCK)
         out = self._buffer[self._offset:end]
