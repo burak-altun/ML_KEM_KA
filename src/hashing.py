@@ -13,7 +13,8 @@ Overview:
 """
 
 from hashlib import sha3_256, sha3_512, shake_128, shake_256
-
+from uuid import MAX
+_BLOCK = 168
 
 def _check_len(name: str, data: bytes, length: int) -> None:
     """
@@ -145,7 +146,8 @@ class XOF:
     def __init__(self):
         """XOF.Init(): fresh SHAKE128 state, nothing squeezed yet."""
         self._shake = shake_128()
-        self._offset = 0                # how many bytes have been squeezed so far
+        self._offset = 0  # how many bytes have been squeezed so far
+        self._buffer = b""
 
     def absorb(self, data: bytes) -> None:
         """
@@ -177,6 +179,10 @@ class XOF:
         if length <= 0:
             raise RuntimeError('length must be int bigger than 0, got %d' % length)
         end = self._offset + length
-        out = self._shake.digest(end)[self._offset:end]
+        if end > len(self._buffer):
+            self._buffer = self._shake.digest(MAX(1008, ))
+            blocks = (end + _BLOCK -1)
+            self._buffer = self._shake.digest(blocks * _BLOCK)
+        out = self._buffer[self._offset:end]
         self._offset = end
         return out
