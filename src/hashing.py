@@ -13,7 +13,6 @@ Overview:
 """
 
 from hashlib import sha3_256, sha3_512, shake_128, shake_256
-from uuid import MAX
 _BLOCK = 168
 
 def _check_len(name: str, data: bytes, length: int) -> None:
