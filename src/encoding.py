@@ -1,142 +1,110 @@
-"""
-Ist der Übersetzer und Packtisch für ML-KEM. Er kümmert sich darum, dass Zahlen, Polynome und Bytes sauber ineinander umgewandelt werden können, ohne dass Daten verloren gehen oder zu groß werden.
-
-Kodierung, Dekodierung sowie Kompression und Dekompression nach FIPS 203 (ML-KEM).
-"""
-
 from __future__ import annotations
 
-Q: int = 3329
-N: int = 256
+# Grundparameter nach FIPS 203 (ML-KEM):
+# Q = 3329 -> Koeffizienten liegen modulo 3329 (braucht maximal 12 Bit, da 2^12 = 4096).
+# N = 256  -> Jedes Polynom hat genau 256 Koeffizienten.
+Q = 3329
+N = 256
 
 
-def _validate_poly(coeffs: list[int]) -> None:
-    # Prüft, ob das Polynom exakt 256 Koeffizienten hat (vorgeschrieben durch ML-KEM/FIPS 203).
-    if len(coeffs) != N:
-        raise ValueError(f"Polynom muss genau {N} Koeffizienten haben, erhalten: {len(coeffs)}")
+def _check_inputs(coeffs: list[int] | None = None, d: int | None = None) -> None:
+    # Frühzeitige Prüfung verhindert falsche Byte-Längen oder ungültige Bitbreiten im Protokoll.
+    if coeffs is not None and len(coeffs) != N:
+        raise ValueError(f"Polynom braucht genau {N} Werte, erhalten: {len(coeffs)}")
+    if d is not None and (isinstance(d, bool) or not isinstance(d, int) or not (1 <= d <= 12)):
+        raise ValueError(f"d muss eine Zahl von 1 bis 12 sein, erhalten: {d}")
 
 
-def _validate_d(d: int) -> None:
-    # Stellt sicher, dass die Bitbreite d im gültigen Bereich [1, 12] liegt.
-    if not isinstance(d, int) or isinstance(d, bool) or not (1 <= d <= 12):
-        raise ValueError(f"Ungültige Bitbreite d={d}; erwartet wird eine Ganzzahl von 1 bis 12.")
+def _round_div(num: int, den: int) -> int:
+    # Rundet nicht-negative Brüche auf die nächste Ganzzahl, um beim Skalieren möglichst genau zu bleiben.
+    return (num + den // 2) // den
 
 
-def _round_div(numerator: int, denominator: int) -> int:
-    """Rundet nicht-negative Brüche auf die nächste ganze Zahl."""
-    if denominator <= 0:
-        raise ValueError("Nenner muss größer als 0 sein.")
-    # Addiert Nenner // 2 vor der Division, um "Überlauf" zu vermeiden und korrekt zu runden. (Runterrunden)
-    return (numerator + denominator // 2) // denominator
-
-
-def compress_value(x: int, d: int) -> int: # x: Zahl die komprimiert werden soll, d: Anzahl der Bits für die Kompression (Kompressionsstärke: d kleiner = weniger Kompression, d größer = mehr Kompression (1 bis 12))
-    """Komprimiert einen Wert x aus Z_q auf den Bereich [0, 2^d - 1]."""
-    _validate_d(d)
-    x_mod = x % Q
-    two_pow_d = 1 << d
-    # Skaliert den Wert auf 2^d und rundet, um Informationsverlust beim Komprimieren zu minimieren.
-    return _round_div(two_pow_d * x_mod, Q) % two_pow_d
+def compress_value(x: int, d: int) -> int:
+    # Spart Bandbreite/Speicher: Statt voller 12-Bit-Genauigkeit werden Werte auf d Bits gestaucht.
+    # Kleineres d = stärkere Kompression, aber größerer Rundungsfehler (in ML-KEM einkalkuliert).
+    _check_inputs(d=d)
+    scale = 1 << d
+    return _round_div(scale * (x % Q), Q) % scale
 
 
 def decompress_value(y: int, d: int) -> int:
-    """Dekomprimiert einen Wert y aus [0, 2^d - 1] zurück nach Z_q."""
-    _validate_d(d)
-    two_pow_d = 1 << d
-    y_mod = y % two_pow_d
-    # Skaliert den komprimierten Wert zurück in den Bereich [0, Q-1].
-    return _round_div(Q * y_mod, two_pow_d) % Q
+    # Holt aus den komprimierten d-Bit-Werten wieder einen ungefähren Wert in [0, 3328] zurück.
+    # Kleine Abweichungen zum Original sind erlaubt, solange das Rauschen beim Entschlüsseln nicht zu groß wird.
+    _check_inputs(d=d)
+    scale = 1 << d
+    return _round_div(Q * (y % scale), scale) % Q
 
 
 def compress_poly(coeffs: list[int], d: int) -> list[int]:
-    """Komprimiert alle 256 Koeffizienten eines Polynoms auf [0, 2^d - 1]."""
-    _validate_poly(coeffs)
-    _validate_d(d)
-    two_pow_d = 1 << d
-    # Wendet die Kompression auf jeden Koeffizienten an, um die Bytegröße zu reduzieren.
-    return [_round_div(two_pow_d * (c % Q), Q) % two_pow_d for c in coeffs]
+    # Komprimiert ein ganzes Polynom, damit Schlüssel und Chiffretexte beim Übertragen kleiner sind.
+    _check_inputs(coeffs=coeffs, d=d)
+    return [compress_value(c, d) for c in coeffs]
 
 
 def decompress_poly(coeffs: list[int], d: int) -> list[int]:
-    """Dekomprimiert alle 256 Koeffizienten eines Polynoms aus [0, 2^d - 1] nach Z_q."""
-    _validate_poly(coeffs)
-    _validate_d(d)
-    two_pow_d = 1 << d
-    # Rekonstruiert die ursprünglichen Ringelemente aus den komprimierten Werten.
-    return [_round_div(Q * (c % two_pow_d), two_pow_d) % Q for c in coeffs]
+    # Wandelt ein empfangenes, komprimiertes Polynom wieder in den Ring Z_q zurück, damit K-PKE rechnen kann.
+    _check_inputs(coeffs=coeffs, d=d)
+    return [decompress_value(c, d) for c in coeffs]
 
 
-def byte_encode(coeffs: list[int], d: int) -> bytes: # macht aus 256 Zahlen (mit je d Bits) einen kompakten bytes-String der Länge 32 * d.
-    """Kodiert 256 Werte mit je d Bits (LSB-first) in ein Bytes-Objekt der Länge 32 * d."""
-    _validate_poly(coeffs)
-    _validate_d(d)
-
+def byte_encode(coeffs: list[int], d: int) -> bytes:
+    # Übersetzt 256 Zahlen (mit je d Bits) in ein standardisiertes Byte-Format (32 * d Bytes, LSB-first).
+    # Nötig, weil Hash-Funktionen, Netzwerke und APIs mit Bytes arbeiten, nicht mit Python-Zahlenlisten.
+    _check_inputs(coeffs=coeffs, d=d)
     mask = (1 << d) - 1
-    bit_buffer = 0
-    bits_in_buffer = 0
+    buf = bits = 0
     out = bytearray()
 
     for c in coeffs:
-        # Packt Koeffizienten bitweise in den Puffer (LSB-first gemäß FIPS 203).
-        bit_buffer |= (c & mask) << bits_in_buffer
-        bits_in_buffer += d
+        buf |= (c & mask) << bits
+        bits += d
+        while bits >= 8:
+            out.append(buf & 0xFF)
+            buf >>= 8
+            bits -= 8
 
-        # Schreibt volle Bytes (8 Bit) in das Ausgabe-Array.
-        while bits_in_buffer >= 8:
-            out.append(bit_buffer & 0xFF)
-            bit_buffer >>= 8
-            bits_in_buffer -= 8
-
-    # Schreibt verbleibende Restbits am Ende.
-    if bits_in_buffer > 0:
-        out.append(bit_buffer & 0xFF)
-
+    if bits:
+        out.append(buf & 0xFF)
     return bytes(out)
 
 
-def byte_decode(data: bytes, d: int) -> list[int]: # macht aus 32 * d Bytes wieder 256 Zahlen.
-    """Dekodiert 32 * d Bytes (LSB-first) in 256 Koeffizienten."""
-    _validate_d(d)
-    expected_len = 32 * d
-    if len(data) != expected_len:
-        raise ValueError(f"Erwarte {expected_len} Bytes für d={d}, erhalten: {len(data)}")
+def byte_decode(data: bytes, d: int) -> list[int]:
+    # Entpackt 32 * d Bytes wieder in 256 Koeffizienten, damit die Polynom- und Matrix-Logik damit arbeiten kann.
+    _check_inputs(d=d)
+    if len(data) != 32 * d:
+        raise ValueError(f"Erwarte {32 * d} Bytes, erhalten: {len(data)}")
 
     mask = (1 << d) - 1
-    bit_buffer = 0
-    bits_in_buffer = 0
+    buf = bits = idx = 0
     coeffs: list[int] = []
-    byte_idx = 0
 
     while len(coeffs) < N:
-        # Lädt Bytes nach, bis genügend Bits für den nächsten Koeffizienten da sind.
-        while bits_in_buffer < d and byte_idx < expected_len:
-            bit_buffer |= data[byte_idx] << bits_in_buffer
-            bits_in_buffer += 8
-            byte_idx += 1
+        while bits < d and idx < len(data):
+            buf |= data[idx] << bits
+            bits += 8
+            idx += 1
 
-        val = bit_buffer & mask
-        if d == 12:
-            val %= Q
-        coeffs.append(val)
-
-        # Schiebt verarbeitete Bits aus dem Puffer heraus.
-        bit_buffer >>= d
-        bits_in_buffer -= d
+        val = buf & mask
+        # Bei d=12 können 12-Bit-Werte bis 4095 gehen; % Q bringt sie zurück in den gültigen Bereich [0, 3328].
+        coeffs.append(val % Q if d == 12 else val)
+        buf >>= d
+        bits -= d
 
     return coeffs
 
 
 def message_to_poly(message: bytes) -> list[int]:
-    """Wandelt einen 32-Byte-Seed/Nachrichtswert m in ein Polynom (Koeffizienten 0 oder 1)."""
+    # Bringt eine 32-Byte-Nachricht (256 Bits) in die "Polynom-Welt" (Koeffizienten 0 oder 1),
+    # weil K-PKE die Nachricht als Polynom in die Verschlüsselung einrechnet.
     if len(message) != 32:
-        raise ValueError(f"Nachricht m muss genau 32 Bytes lang sein, erhalten: {len(message)}")
-    # Eine Nachricht besteht aus 256 Bits (32 Bytes), die als Polynom mit Koeffizienten in {0, 1} (d=1) interpretiert werden.
+        raise ValueError(f"Nachricht muss 32 Bytes lang sein, erhalten: {len(message)}")
     return byte_decode(message, 1)
 
 
 def poly_to_message(coeffs: list[int]) -> bytes:
-    """Wandelt ein Polynom mit Bits/Werten (0/1 oder skaliert) zurück in 32 Bytes."""
-    _validate_poly(coeffs)
-    # Konvertiert Koeffizienten in Binärwerte (0 oder 1), um sie kompakt als Bytestring zu speichern.
+    # Macht aus dem entschlüsselten 256er-Polynom wieder 32 Bytes (den abgeleiteten Schlüssel/Nachrichtenwert).
+    # Alles ungleich 0 (mod Q) wird als Bit 1 gewertet, 0 als Bit 0.
+    _check_inputs(coeffs=coeffs)
     bits = [1 if (c % Q) != 0 else 0 for c in coeffs]
     return byte_encode(bits, 1)
